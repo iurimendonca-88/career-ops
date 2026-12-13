@@ -12,6 +12,7 @@ PLAN = {
     "validation": [
         "npm run lint",
         "node validate-system-paths-coverage.mjs",
+        "node test-all.mjs --only update-manifest.test.mjs",
         "node --test tests/workflow-action-pins.test.mjs tests/lapsed-status.test.mjs"
     ],
     "security": [
