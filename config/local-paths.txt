@@ -1,0 +1,4 @@
+# Arquivos próprios deste fork, que o upstream não distribui.
+# Ver config/local-paths.example.txt para o formato.
+radar-br/
+.claude/agents/
