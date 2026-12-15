@@ -39,7 +39,22 @@ cadastrada (ou descrição colada) → gerar versão adaptada → conferir o dif
 - Endpoints (todos exigem `Authorization: Bearer <jwt>`): `GET /api/health`, `POST /api/resumes/upload`, `POST /api/jobs/match`, `POST /api/resumes/tailor`.
 - Limite por usuário: `AI_LIMIT_PER_HOUR` (20) e `AI_LIMIT_PER_DAY` (80), registrados em `ai_usage`.
 - **Sem `AI_API_KEY`/`AI_MODEL` a IA fica desligada** (a tela avisa; o upload e a revisão continuam funcionando).
-- Limitações: sem OCR (PDF escaneado gera aviso e texto vazio); a descrição da vaga não é buscada por URL (cole o texto; busca segura por URL vem na fase 4).
+- Limitações: sem OCR (PDF escaneado gera aviso e texto vazio); a análise de IA recebe a descrição já gravada ou colada (a leitura segura da página oficial está na fase 4, abaixo).
+
+## Radar de vagas (fase 4)
+Aba **Pesquisar vagas** (só logado). Você cadastra **suas** regras e fontes na tela (o repositório não traz perfil, cidade, empresas nem salário de ninguém: o padrão é genérico/vazio).
+- **Regras** (`search_preferences.rules`, validadas por `src/radar/rules.js`): cidade/UF base, aceitar remoto Brasil, máx. de presenças por mês fora da cidade, cargos-alvo e termos a excluir, palavras-chave, nota mínima, salário mínimo, descartar inglês avançado obrigatório / gestão de pessoas obrigatória, exceções explícitas por empresa (registradas na evidência).
+- **Fontes**: Gupy (busca por palavras-chave) e páginas de carreira Greenhouse, Lever, Ashby e InHire (URL https). Até 25 por usuário.
+- **Motor**: `engine/` é a cópia **idêntica** dos conectores do career-ops v1.40.0 (MIT, `engine/NOTICE.md`); só os adaptadores de transporte são nossos. `npm run engine:check` falha se divergir do upstream; `npm run engine:sync` atualiza.
+- **Busca segura (SSRF)** em `api/_lib/net.js`: só https/443, sem credenciais nem IP literal, DNS resolvido pelo servidor e **todos** os endereços precisam ser públicos, conexão fixada no IP validado, redirecionamentos revalidados a cada salto (máx. 3), só GET/HEAD, sem cookies/Authorization, limites de tempo e de bytes, tipos de conteúdo permitidos. Conectores só falam com uma lista fixa de hosts.
+- **Pipeline** (`POST /api/radar/run`): ler fontes → filtrar por cargo → deduplicar (id do ATS, URL canônica, empresa+cargo+local compatível) → eliminatórios → triagem `triagem-v1` → gravar (vaga, fonte, validação, nota, candidatura) → relatório da execução.
+- **Grupos**: *ranking validado* (eliminatórios ok + anúncio confirmado na listagem oficial + nota ≥ corte), *abaixo do corte*, *pendentes* (algum eliminatório desconhecido ou sem nota; **nunca** misturados ao ranking) e *descartadas* (com motivo; viram candidatura “descartado”). Híbrido semanal fora da cidade base e inglês avançado obrigatório descartam; falta de evidência vira “desconhecido”, não “ok”.
+- **Semântica de falha**: fonte bloqueada (401/403/429/451) aparece como **bloqueada** e fonte com erro como **falha** — nenhuma das duas significa ausência de vagas nem vaga encerrada. Se nenhuma fonte responde, a execução é `falha` (falha de execução).
+- **Vigência** (`POST /api/jobs/validate`): listagem oficial = aberta; 404/410 ou texto de encerramento = encerrada; 401/403 = acesso bloqueado; **HTTP 200 sozinho = “não confirmada”** (não comprova inscrições). Respeita robots.txt.
+- **Descrição oficial** (`POST /api/jobs/describe`): lê o texto da página/API oficial (respeitando robots.txt), regrava eliminatórios e triagem; páginas montadas por JavaScript não são lidas (cole a descrição).
+- A triagem é por palavras-chave (técnica, senioridade, remuneração; só dimensões medidas) e **não** é a análise de IA da fase 3.
+- Limites por usuário (contados em `audit_events`, que o usuário não consegue apagar): 1 pesquisa a cada 90 s, 12 por dia, uma por vez; 40 validações/hora e 40 leituras de descrição/hora.
+- Limitações conhecidas: conectores **não testados contra as fontes reais** (o ambiente de desenvolvimento não alcança esses hosts; só fixtures sintéticas); InHire não traz descrição; descrições vindas de conectores são cortadas em ~4000 caracteres (eliminatórios ficam “desconhecidos” se o corte pode ter escondido requisitos); sem OCR. Cron diário é a fase 5.
 
 ## Banco
 Migrações versionadas em `supabase/migrations/` (sem dados pessoais). RLS forçada por `user_id`, acesso anônimo revogado,
@@ -53,9 +68,9 @@ bucket privado `resumes`. Chave `service_role` nunca vai ao frontend.
 3. O envio de e-mail padrão do Supabase tem limite baixo por hora; para uso contínuo, configurar SMTP próprio.
 
 ## Testes
-- `npm test` — 48 unitários com dados sintéticos: mapeamento local ↔ banco, pipeline de currículo (diff, auditoria, pontuação, evidências, PDF/DOCX relidos) e APIs com Supabase e IA simulados (consentimento, sessão, limites, isolamento).
-- `npm run e2e` — 8 cenários no navegador (Playwright/Chromium) com a API do Supabase **simulada**; não faz chamadas reais.
-- Não coberto: login real com e-mail, Storage real, chamada real ao provedor de IA, políticas RLS via API HTTP (o isolamento foi testado direto no banco), OCR.
+- `npm test` — 88 unitários com dados sintéticos: mapeamento local ↔ banco, pipeline de currículo, APIs com Supabase e IA simulados, busca segura (SSRF: IP privado, localhost, redirecionamento para rede interna, DNS que muda), radar (gates, deduplicação, bloqueada ≠ encerrada, ranking × pendentes) e endpoints de validação/descrição.
+- `npm run e2e` — 11 cenários (inclui a aba do radar) no navegador (Playwright/Chromium) com a API do Supabase **simulada**; não faz chamadas reais.
+- Não coberto: login real com e-mail, Storage real, chamada real ao provedor de IA, fontes reais de vagas, políticas RLS via API HTTP (o isolamento foi testado direto no banco), OCR.
 
 ## Segurança
 `vercel.json` define CSP (`connect-src` só `self` e `*.supabase.co`), `nosniff`, `no-referrer` e `frame-ancestors 'none'`.

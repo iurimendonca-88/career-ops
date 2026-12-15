@@ -19,7 +19,7 @@ Atualize ao terminar cada bloco de trabalho. Regras gerais: `AGENTS.md` / `CLAUD
 | Revisão de PRs, validação de fontes de vagas, pesquisa externa | ChatGPT (e Claude em revisão cruzada) |
 
 ## Estado (atualizado em 2026-12-15)
-- **Banco (Supabase, projeto `career-ops-br`):** migrações `0001`–`0004` em `radar-br/supabase/migrations/` aplicadas — 12 tabelas + `ai_usage`, RLS forçada,
+- **Banco (Supabase, projeto `career-ops-br`):** migrações `0001`–`0005` em `radar-br/supabase/migrations/` aplicadas — 12 tabelas + `ai_usage`, RLS forçada,
   anon sem acesso, privilégios de `authenticated` mínimos, bucket privado `resumes`. Isolamento entre 2 usuários sintéticos testado no banco (com rollback; rodado antes das migrações 0003/0004).
 - **Fase 2 (branch `feat/radar-br-platform`):** login por link, carga da conta, sincronização e importação do histórico local.
 - **Fase 3 (mesma branch):** APIs `/api/health`, `/api/resumes/upload`, `/api/jobs/match`, `/api/resumes/tailor` (token do usuário, sem `service_role`),
@@ -31,13 +31,16 @@ Atualize ao terminar cada bloco de trabalho. Regras gerais: `AGENTS.md` / `CLAUD
 - **Vercel:** Root Directory `radar-br`; `vercel.json` faz build (`npm run build` → `dist/`) e define `maxDuration` 60 para `api/**`. Variáveis `SUPABASE_URL`/`SUPABASE_ANON_KEY` criadas só para **Preview**.
   Em **Production** já existem as da integração Supabase da Vercel (gerenciadas por ela); não foi possível confirmar para qual projeto apontam — conferir antes de promover.
   SSO da Vercel ativo também em `*.vercel.app`: só quem está logado na Vercel abre o site.
-- **Fases 4–6:** não iniciadas (motor de pesquisa/conectores com busca segura de URL, cron 08:00 Brasília, testes e segurança finais).
+- **Fase 4 (mesma branch):** conectores do motor original em `radar-br/engine/` (cópia idêntica, `engine:check`), busca segura `api/_lib/net.js`, `POST /api/radar/run`, `/api/jobs/validate`, `/api/jobs/describe`, gates/triagem/deduplicação em `src/radar/`, aba “Pesquisar vagas”. Migração `0005` (`jobs.radar_run_id`) aplicada. Advisors de segurança do Supabase: sem alertas.
+  Testado: 88 unitários + 11 E2E (Supabase e API simulados), mutações nas proteções (SSRF, gates, dedupe, robots, bloqueada≠encerrada) derrubam os testes certos.
+  NÃO testado: conectores contra fontes reais (hosts inalcançáveis do ambiente de desenvolvimento), login real, IA real, produção. Revisão sugerida ao ChatGPT: `api/_lib/net.js`, `src/radar/gates.js`, `api/_lib/radar/*`.
+- **Fases 5–6:** não iniciadas (cron 08:00 Brasília sem substituir a automação do ChatGPT, testes e segurança finais).
 - **Não testado:** navegação em produção.
 
 ## Próximas tarefas (ordem sugerida)
 1. Revisar o PR #2 (`feat/radar-br-platform`: esquema + RLS + login + currículos/IA) — revisor: ChatGPT. Foco: `api/_lib/*`, `src/resume/audit.js`, `src/resume/schema.js`, migrações.
 2. Dono: configurar Auth no painel do Supabase, definir `AI_API_KEY`/`AI_MODEL` e confirmar a integração de Produção na Vercel (ver Estado).
-3. Claude: fase 4 — motor de pesquisa e conectores com busca de URL protegida contra SSRF, validação e deduplicação.
+3. Dono: abrir o app logado, cadastrar suas regras/fontes e rodar uma pesquisa real (única forma de validar os conectores). Claude: fase 5 — cron.
 4. Decisão do dono pendente: migrar o repositório para privado? (hoje público — ver aviso no documento mestre).
 
 ## Variáveis necessárias (nomes apenas)
