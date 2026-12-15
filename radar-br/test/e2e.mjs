@@ -34,7 +34,7 @@ async function newPage(browser, { logged = false, local = null, db = {}, api = n
     if (logged && !sessionStorage.getItem('seeded-off')) localStorage.setItem('sb-mock-auth-token', JSON.stringify(session));
     if (local && !localStorage.getItem('career-ops-br-v1')) localStorage.setItem('career-ops-br-v1', JSON.stringify(local));
   }, [logged, session, local]);
-  const state = { jobs: [], applications: [], matches: [], job_validations: [], resumes: [], resume_versions: [], ...db }, calls = [], errors = [];
+  const state = { jobs: [], applications: [], matches: [], job_validations: [], resumes: [], resume_versions: [], search_preferences: [], radar_runs: [], ...db }, calls = [], errors = [];
   const apiCalls = [];
   const page = await ctx.newPage();
   page.on('pageerror', e => errors.push(String(e)));
@@ -48,7 +48,14 @@ async function newPage(browser, { logged = false, local = null, db = {}, api = n
     if (u.pathname === '/auth/v1/otp') return json(200, {});
     if (u.pathname === '/auth/v1/logout') return route.fulfill({ status: 204, headers: cors });
     const t = u.pathname.replace('/rest/v1/', '');
-    if (m === 'GET') return json(200, state[t] || []);
+    if (m === 'GET') {
+      let rows = state[t] || [];
+      for (const [k, v] of u.searchParams) {
+        if (v.startsWith('eq.')) rows = rows.filter(r => String(r[k]) === v.slice(3));
+        else if (v.startsWith('in.(')) { const set = v.slice(4, -1).split(','); rows = rows.filter(r => set.includes(String(r[k]))); }
+      }
+      return json(200, rows);
+    }
     if (m === 'POST' && t === 'jobs') { const row = { id: 'new-' + state.jobs.length, ...body }; state.jobs.push(row); return json(201, req.headers().accept?.includes('pgrst.object') ? { id: row.id } : [row]); }
     if (m === 'POST' && t === 'audit_events') return route.fulfill({ status: 201, headers: cors });
     if (m === 'POST') { (state[t] ||= []).push(body); return route.fulfill({ status: 201, headers: cors }); }
@@ -247,6 +254,102 @@ await run('sair: o painel de currículos some e o editor local volta', async () 
   await until(async () => (await page.locator('#cvcloud').count()) === 0, 'painel sumir');
   assert.equal(await page.locator('#cvlegacy').count(), 0); assert.ok(await page.locator('#cv > #savecv').isVisible()); assert.equal(await page.locator('#cv summary').count(), 0);
   await ctx.close();
+});
+
+// ---------- radar (fase 4) ----------
+const RID = '99999999-9999-4999-8999-999999999999';
+const radarRows = () => {
+  const jobs = [
+    { id: 'rj1', radar_run_id: RID, company: 'Empresa Alfa', title: 'Analista de CRM Pleno', location: 'Rio de Janeiro', work_mode: 'hibrido', canonical_url: 'https://alfa.gupy.io/jobs/1', description: 'x', salary_info: 'R$ 5.000,00', employment_type: 'CLT', published_at: null, origin: 'radar' },
+    { id: 'rj2', radar_run_id: RID, company: 'Empresa Teta', title: 'Analista de RevOps', location: 'Brasil', work_mode: 'remoto', canonical_url: 'https://teta.inhire.app/vagas/1/x', description: null, salary_info: null, employment_type: null, published_at: null, origin: 'radar' },
+    { id: 'rj3', radar_run_id: RID, company: 'Empresa Beta', title: 'Analista de CRM Sênior', location: 'São Paulo', work_mode: 'hibrido', canonical_url: 'https://beta.gupy.io/jobs/2', description: 'y', salary_info: null, employment_type: null, published_at: null, origin: 'radar' },
+  ];
+  const m = (job_id, score, grupo, elim, extra = {}) => ({ id: 'm' + job_id, job_id, score, methodology_version: 'triagem-v1', created_at: '2026-12-15T10:00:00Z', gates: { eliminatorios: elim, grupo, geografia: { status: 'compativel', evidence: 'ok' } }, strengths: ['HubSpot'], gaps: ['SQL'], recommendation: 'rec ' + grupo, ...extra });
+  return {
+    jobs, matches: [m('rj1', 82.5, 'ranking', 'Sem eliminatórios identificados'), m('rj2', null, 'pendente', 'Pendente: não confirmado — inglês, gestão de pessoas'), m('rj3', 70, 'descartada', 'Geografia: Híbrido fora da cidade base com presença semanal (≈4/mês)')],
+    job_validations: [{ id: 'v1', job_id: 'rj1', status: 'aberta_confirmada', evidence: 'Listada na API pública oficial (gupy)', checked_at: '2026-12-15T10:00:00Z' }, { id: 'v2', job_id: 'rj2', status: 'aberta_confirmada', evidence: 'Listada na API pública oficial (inhire)', checked_at: '2026-12-15T10:00:00Z' }, { id: 'v3', job_id: 'rj3', status: 'descartada', evidence: 'Geografia', checked_at: '2026-12-15T10:00:00Z' }],
+    applications: [{ job_id: 'rj1', status: 'a_candidatar' }, { job_id: 'rj2', status: 'a_candidatar' }, { job_id: 'rj3', status: 'descartado', notes: 'Descartada pelo radar: Geografia' }],
+  };
+};
+const radarApi = async (path, body, state) => {
+  if (path === '/api/health') return { status: 200, json: { ok: true, ai: { configured: false, model: null } } };
+  if (path === '/api/radar/run') {
+    Object.assign(state, radarRows());
+    state.radar_runs.push({ id: RID, trigger: 'manual', status: 'parcial', started_at: '2026-12-15T10:00:00Z', discovered: 9, validated: 1, pending: 1, discarded: 1, error: null });
+    return { status: 200, json: { run_id: RID, status: 'parcial', elapsed_ms: 12000, counts: { discovered: 9, filtered_by_title: 2, duplicates_in_run: 1, duplicates_existing: 2, new: 3, ranking: 1, abaixo_do_corte: 0, pendente: 1, descartada: 1, not_persisted_limit: 0 }, warnings: [],
+      sources: [{ name: 'Gupy CRM', provider: 'gupy', status: 'ok', discovered: 7, error: null }, { name: 'Quebrada', provider: 'lever', status: 'bloqueada', discovered: 0, error: 'acesso negado pela fonte (HTTP 403)' }], top: [] } };
+  }
+  if (path === '/api/jobs/validate') return { status: 200, json: { status: 'nao_confirmada', evidence: 'Página acessível (HTTP 200) sem aviso de encerramento, mas HTTP 200 não comprova inscrições abertas', http_status: 200, checked_at: '2026-12-15T10:05:00Z', method: 'pagina' } };
+  if (path === '/api/jobs/describe') return { status: 422, json: { error: 'description_unavailable', message: 'A página não traz o texto da vaga (provavelmente é montada por JavaScript). Cole a descrição manualmente (origem manual).' } };
+  return { status: 404, json: {} };
+};
+
+await run('radar: configurar fontes, salvar regras, pesquisar e separar ranking, pendentes e descartadas', async () => {
+  const { ctx, page, calls, apiCalls, errors } = await newPage(browser, { logged: true, api: radarApi });
+  await until(async () => /Sincronizado/.test(await page.textContent('#cloudbar')), 'carregar');
+  await page.click('[data-tab=radarcloud]'); await page.waitForSelector('#rrun');
+  await page.click('#rrules > summary');
+  await page.fill('#rcity', 'Rio de Janeiro'); await page.fill('#ruf', 'rj'); await page.fill('#rinclude', 'CRM\nRevOps'); await page.fill('#rkeywords', 'HubSpot, SQL');
+  await page.fill('#rmin', '70'); await page.fill('#rsalary', '4000');
+  await page.click('#raddsrc'); await page.fill('#rsources input[placeholder="Nome"]', 'Gupy CRM'); await page.fill('#rsources input[placeholder^="Palavras"]', 'CRM, HubSpot');
+  await page.click('#raddsrc');
+  await page.locator('#rsources .rsrc').nth(1).locator('select').selectOption('carreira');
+  await page.locator('#rsources .rsrc').nth(1).locator('input[placeholder="Nome"]').fill('Insegura');
+  await page.locator('#rsources .rsrc').nth(1).locator('input[type=url]').fill('http://insegura.example.com/vagas');
+  await page.click('#rsave');
+  await until(async () => /https/.test(await page.textContent('#rrules')), 'erro de fonte insegura');
+  assert.equal(rest(calls, 'POST', 'search_preferences').length, 0, 'regra inválida não é enviada');
+  await page.locator('#rsources .rsrc').nth(1).locator('input[type=url]').fill('https://job-boards.greenhouse.io/acmefake');
+  await page.click('#rsave');
+  await until(async () => rest(calls, 'POST', 'search_preferences').length === 1, 'salvar regras');
+  const saved = rest(calls, 'POST', 'search_preferences')[0].body;
+  assert.equal(saved.user_id, UID); assert.equal(saved.rules.geo.home_state, 'RJ'); assert.equal(saved.rules.sources.length, 2);
+  assert.deepEqual(saved.rules.sources[0].gupy.keywords, ['CRM', 'HubSpot']); assert.equal(saved.rules.sources[1].careers_url, 'https://job-boards.greenhouse.io/acmefake');
+  assert.ok(!JSON.stringify(saved).includes(jwt));
+  // pesquisar
+  await page.click('#rrun');
+  await until(async () => /Parcial/.test(await page.textContent('#rreport')), 'relatório');
+  const run = apiCalls.find(c => c.path === '/api/radar/run'); assert.equal(run.auth, 'Bearer ' + jwt);
+  const rep = await page.textContent('#rreport');
+  assert.match(rep, /BLOQUEADA \(não indica ausência de vagas\)/); assert.match(rep, /HTTP 403/); assert.match(rep, /duplicadas 3/);
+  await until(async () => (await page.locator('#rgroups > details').count()) === 4, 'grupos');
+  const g = async k => page.textContent(`#rgroups details[data-grupo=${k}]`);
+  const ranking = await g('ranking'), pend = await g('pendente'), desc = await g('descartada');
+  assert.match(ranking, /Empresa Alfa/); assert.match(ranking, /82.5% \(triagem\)/); assert.match(ranking, /Aberta confirmada/);
+  assert.ok(!/Empresa Teta|Empresa Beta/.test(ranking), 'ranking validado não mistura pendentes nem descartadas');
+  assert.match(pend, /Empresa Teta/); assert.match(pend, /sem nota/); assert.match(pend, /não entram no ranking|Pendente/);
+  assert.match(desc, /Empresa Beta/); assert.match(desc, /presença semanal/);
+  // lista principal foi recarregada da conta
+  await page.click('[data-tab=radar]'); assert.match(await page.textContent('#list'), /Empresa Alfa — Analista de CRM Pleno/);
+  // revalidar: HTTP 200 não vira "aberta"
+  await page.click('[data-tab=radarcloud]');
+  await page.locator('#rgroups details[data-grupo=ranking] button', { hasText: 'Revalidar' }).click();
+  await until(async () => /não comprova/.test(await page.textContent('#rgroups details[data-grupo=ranking]')), 'resultado da validação');
+  assert.equal(apiCalls.find(c => c.path === '/api/jobs/validate').body.job_id, 'rj1');
+  // descrição indisponível: orientação para colar manualmente
+  await page.locator('#rgroups details[data-grupo=pendente] button', { hasText: 'Ler descrição oficial' }).click();
+  await until(async () => /Cole a descrição manualmente/.test(await page.textContent('#rgroups details[data-grupo=pendente]')), 'erro da descrição');
+  assert.equal(await page.locator('#rgroups details[data-grupo=ranking] button', { hasText: 'Ler descrição oficial' }).count(), 0, 'já tem descrição');
+  // histórico
+  assert.match(await page.textContent('#rhistory'), /manual · Parcial/);
+  if (process.env.E2E_SHOT) { await page.setViewportSize({ width: 390, height: 844 }); await page.screenshot({ path: process.env.E2E_SHOT + '/radar-mobile.png', fullPage: true }); }
+  assert.deepEqual(errors, []); await ctx.close();
+});
+
+await run('radar: erro da API aparece com clareza e nada é inventado; sair remove a aba', async () => {
+  const { ctx, page, errors } = await newPage(browser, { logged: true, api: async p => (p === '/api/radar/run' ? { status: 429, json: { error: 'rate_limited', message: 'Aguarde cerca de 1 minuto entre pesquisas.' } } : { status: 404, json: {} }) });
+  await until(async () => /Sincronizado/.test(await page.textContent('#cloudbar')), 'carregar');
+  await page.click('[data-tab=radarcloud]'); await page.click('#rrun');
+  await until(async () => /Aguarde cerca de 1 minuto/.test(await page.textContent('#radarcloud')), 'mensagem de limite');
+  assert.equal(await page.locator('#rgroups > details').count(), 0);
+  await page.click('#cloudbar >> text=Sair');
+  await until(async () => (await page.locator('#radarcloud').count()) === 0, 'painel do radar sumir');
+  assert.equal(await page.locator('[data-tab=radarcloud]').count(), 0); assert.ok(await page.locator('#dashboard').isVisible());
+  assert.deepEqual(errors, []); await ctx.close();
+});
+
+await run('radar: sem login (modo local) não há aba de pesquisa', async () => {
+  const { ctx, page } = await newPage(browser); assert.equal(await page.locator('#radarcloud').count(), 0); assert.equal(await page.locator('[data-tab=radarcloud]').count(), 0); await ctx.close();
 });
 
 await browser.close(); server.close();

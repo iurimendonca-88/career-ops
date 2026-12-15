@@ -1,7 +1,7 @@
 import { createCloud } from './cloud.js';
 import { canonicalUrl } from './mapping.js';
 
-let resumeUi = null;
+let resumeUi = null, radarUi = null;
 
 const CO = window.CO, bar = document.getElementById('cloudbar'), cfg = window.__CO_CONFIG || {};
 if (CO && bar) start();
@@ -80,6 +80,8 @@ function start() {
       offerImport(pendingLocal(list));
       resumeUi = resumeUi || (await import('./resume-ui.js'));
       resumeUi.mount({ cloud, CO });
+      radarUi = radarUi || (await import('./radar-ui.js'));
+      radarUi.mount({ cloud, CO });
     } catch (err) { CO.cloudActive = false; setStatus('Falha ao carregar da conta: ' + (err.message || 'erro') + ' — exibindo dados locais.'); }
   }
 
@@ -92,7 +94,7 @@ function start() {
   cloud.onAuth((event, session) => {
     const user = session?.user || null;
     if (!user) {
-      resumeUi?.unmount();
+      resumeUi?.unmount(); radarUi?.unmount();
       if (currentUid) { currentUid = null; cloud.setUser(null); CO.cloudActive = false; CO.setJobs(CO.readLocal()); }
       renderLoggedOut(); return;
     }
