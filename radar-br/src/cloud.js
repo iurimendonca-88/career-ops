@@ -90,6 +90,9 @@ export function createCloud(cfg) {
   }
 
   return {
+    sb, uid: () => uid,
+    jobId: url => ids.get(keyOf(url)),
+    async token() { return (await sb.auth.getSession()).data.session?.access_token || null; },
     setUser(id) { uid = id; if (!id) { snap.clear(); ids.clear(); } },
     onAuth(cb) { return sb.auth.onAuthStateChange((event, session) => setTimeout(() => cb(event, session), 0)); },
     async signIn(email) {

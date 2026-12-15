@@ -21,7 +21,7 @@ if (!enabled) console.warn('AVISO: Supabase não configurado; o app funcionará 
 
 await rm('dist', { recursive: true, force: true });
 await mkdir('dist');
-await build({ entryPoints: ['src/main.js'], bundle: true, minify: true, format: 'iife', target: 'es2020', outfile: 'dist/app.js', logLevel: 'info' });
+await build({ entryPoints: { app: 'src/main.js' }, bundle: true, minify: true, format: 'esm', splitting: true, target: 'es2020', outdir: 'dist', chunkNames: 'chunks/[name]-[hash]', logLevel: 'info' });
 await cp('index.html', 'dist/index.html');
 await writeFile('dist/config.js', 'window.__CO_CONFIG=' + JSON.stringify(enabled ? { url, key } : {}) + ';\n');
 console.log('Build concluído em dist/ (' + (enabled ? 'com' : 'sem') + ' Supabase).');

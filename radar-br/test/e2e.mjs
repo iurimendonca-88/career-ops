@@ -4,6 +4,8 @@ import http from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { execFileSync } from 'node:child_process';
 import assert from 'node:assert/strict';
+import { readFile as rf } from 'node:fs/promises';
+import { RESUME } from './fixtures.mjs';
 const require = createRequire(import.meta.url);
 const { chromium } = require('playwright');
 
@@ -26,13 +28,14 @@ const session = { access_token: jwt, token_type: 'bearer', expires_in: 3600, exp
 const cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': '*' };
 const until = async (fn, what, ms = 4000) => { const t = Date.now(); while (Date.now() - t < ms) { if (await fn()) return; await new Promise(r => setTimeout(r, 50)); } throw new Error('Tempo esgotado: ' + what); };
 
-async function newPage(browser, { logged = false, local = null, db = {} } = {}) {
+async function newPage(browser, { logged = false, local = null, db = {}, api = null } = {}) {
   const ctx = await browser.newContext();
   await ctx.addInitScript(([logged, session, local]) => {
     if (logged && !sessionStorage.getItem('seeded-off')) localStorage.setItem('sb-mock-auth-token', JSON.stringify(session));
     if (local && !localStorage.getItem('career-ops-br-v1')) localStorage.setItem('career-ops-br-v1', JSON.stringify(local));
   }, [logged, session, local]);
-  const state = { jobs: [], applications: [], matches: [], job_validations: [], ...db }, calls = [], errors = [];
+  const state = { jobs: [], applications: [], matches: [], job_validations: [], resumes: [], resume_versions: [], ...db }, calls = [], errors = [];
+  const apiCalls = [];
   const page = await ctx.newPage();
   page.on('pageerror', e => errors.push(String(e)));
   page.on('dialog', d => d.accept());
@@ -49,12 +52,21 @@ async function newPage(browser, { logged = false, local = null, db = {} } = {}) 
     if (m === 'POST' && t === 'jobs') { const row = { id: 'new-' + state.jobs.length, ...body }; state.jobs.push(row); return json(201, req.headers().accept?.includes('pgrst.object') ? { id: row.id } : [row]); }
     if (m === 'POST' && t === 'audit_events') return route.fulfill({ status: 201, headers: cors });
     if (m === 'POST') { (state[t] ||= []).push(body); return route.fulfill({ status: 201, headers: cors }); }
-    if (m === 'PATCH') return route.fulfill({ status: 204, headers: cors });
+    if (m === 'PATCH') { const id = u.searchParams.get('id')?.replace('eq.', ''); const row = (state[t] || []).find(r => r.id === id); if (row) Object.assign(row, body); return route.fulfill({ status: 204, headers: cors }); }
     if (m === 'DELETE') { const id = u.searchParams.get('id')?.replace('eq.', ''); state.jobs = state.jobs.filter(j => j.id !== id); return route.fulfill({ status: 204, headers: cors }); }
     return json(404, {});
   });
+  await ctx.route(MOCK + '/storage/v1/**', route => { const r = route.request(); calls.push({ m: r.method(), path: new URL(r.url()).pathname, search: '', body: null });
+    return route.fulfill({ status: 200, headers: { ...cors, 'content-type': 'application/json' }, body: JSON.stringify({ Key: 'resumes/x', Id: 'x' }) }); });
+  await ctx.route(BASE + '/api/**', async route => {
+    const r = route.request(), path = new URL(r.url()).pathname;
+    let body = null; try { body = r.postDataJSON(); } catch {}
+    apiCalls.push({ path, body, auth: r.headers().authorization });
+    const out = api ? await api(path, body, state) : null;
+    return route.fulfill({ status: out?.status || 404, contentType: 'application/json', body: JSON.stringify(out?.json || {}) });
+  });
   await page.goto(BASE + '/');
-  return { ctx, page, calls, errors, state };
+  return { ctx, page, calls, apiCalls, errors, state };
 }
 const rest = (calls, m, t) => calls.filter(c => c.m === m && c.path === '/rest/v1/' + t);
 const local = (company, role, url, extra = {}) => ({ company, role, url, mode: 'Remoto', score: 80, status: 'Radar', valid: 'Pendente', ...extra });
@@ -145,6 +157,95 @@ await run('sair: volta aos dados locais', async () => {
   await until(async () => (await page.textContent('#list')).includes('Local Co'), 'voltar ao local');
   assert.doesNotMatch(await page.textContent('#list'), /Cloud Co/);
   assert.match(await page.textContent('#cloudbar'), /Modo local/);
+  await ctx.close();
+});
+
+
+// ---------- currículos (fase 3) ----------
+const JOBDESC = 'Analista de CRM Pleno. Requisitos: HubSpot, automação de marketing, Excel avançado, SQL e integração via APIs. Remoto.';
+const resumeApi = async (path, body, state) => {
+  if (path === '/api/health') return { status: 200, json: { ok: true, ai: { configured: true, model: 'test/model' } } };
+  if (path === '/api/resumes/upload') { state.resumes.push({ id: 'r1', original_filename: 'cv.txt', storage_path: body.path, mime_type: 'text/plain', size_bytes: 10, extracted_text: RESUME, reviewed_text: null, profile_reviewed: false, created_at: new Date().toISOString() }); return { status: 201, json: { id: 'r1', text: RESUME, chars: RESUME.length, warnings: [] } }; }
+  if (path === '/api/jobs/match') return { status: 200, json: { saved: true, model: 'test/model', result: { score: 70.5, confidence: 'media', recommendation: { label: 'avaliar com ressalvas', reason: 'Eliminatórios não verificados: Inglês avançado obrigatório', pending_gates: [] },
+    methodology: { version: 'ia-v1', note: 'Estimativa de aderência calculada por pesos fixos; não é probabilidade de contratação.' }, evidence: { checked: 2, unverified: 1 },
+    gates: [{ key: 'geografia', label: 'Geografia/modalidade', status: 'compativel', evidence: 'Remoto', evidence_ok: true }, { key: 'ingles_avancado', label: 'Inglês avançado obrigatório', status: 'desconhecido', evidence: '', evidence_ok: null }],
+    breakdown: { tecnica: { score: 80, weight: 0.4, label: 'Competências técnicas', rationale: 'HubSpot' } }, requirements: [{ text: 'HubSpot', type: 'obrigatorio', met: 'sim', evidence: 'x', evidence_ok: true }],
+    strengths: ['HubSpot'], gaps: ['SQL avançado'], transferable: [], ats_keywords: [{ term: 'hubspot', in_resume: true }] } } };
+  if (path === '/api/resumes/tailor') return { status: 200, json: { id: 'v1', created_at: new Date().toISOString(), base_text: RESUME, model: 'test/model',
+    text: RESUME + '\n- Aumentou a conversão em 300% usando Salesforce.', notes: ['SQL avançado sem evidência'],
+    changes: [{ kind: 'destacado', after: 'x', reason: 'relevante para a vaga', source_quote: 'HubSpot', source_ok: true }], audit: {} } };
+  return { status: 404, json: {} };
+};
+const cloudJob = { id: 'c1', company: 'Empresa Gama', title: 'Analista de CRM Pleno', canonical_url: 'https://exemplo.invalid/gama', work_mode: 'remoto', location: null, description: JOBDESC, published_at: null };
+
+await run('currículos: upload, extração, revisão, IA, auditoria, aprovação e exportação', async () => {
+  const { ctx, page, calls, apiCalls, errors, state } = await newPage(browser, { logged: true, db: { jobs: [cloudJob] }, api: resumeApi });
+  await until(async () => /Sincronizado/.test(await page.textContent('#cloudbar')), 'carregar');
+  await page.click('[data-tab=cv]');
+  await page.waitForSelector('#cvcloud');
+  assert.ok(await page.locator('#cvlegacy #savecv').count(), 'editor local fica dentro do details');
+  // upload
+  await page.setInputFiles('#cvfile', { name: 'cv.txt', mimeType: 'text/plain', buffer: Buffer.from(RESUME) });
+  await page.click('text=Enviar currículo');
+  await until(async () => (await page.inputValue('#cvbasecloud')).includes('Maria Exemplo'), 'texto extraído aparecer');
+  const store = calls.find(c => c.m === 'POST' && c.path.startsWith('/storage/v1/object/resumes/' + UID + '/') && c.path.endsWith('.txt'));
+  assert.ok(store, 'upload direto ao Storage privado, na pasta do usuário');
+  const up = apiCalls.find(c => c.path === '/api/resumes/upload'); assert.equal(up.auth, 'Bearer ' + jwt); assert.ok(up.body.path.startsWith(UID + '/'));
+  // IA exige revisão e consentimento
+  await page.selectOption('#cvjobcloud', 'c1');
+  await page.click('text=Analisar aderência');
+  await until(async () => /Revise e confirme/.test(await page.textContent('#cvcloud')), 'exigir revisão');
+  await page.click('text=Salvar revisão e confirmar');
+  await until(() => calls.some(c => c.m === 'PATCH' && c.path === '/rest/v1/resumes' && c.body.profile_reviewed === true && c.body.reviewed_text.includes('Maria Exemplo')), 'revisão gravada');
+  await page.click('text=Analisar aderência');
+  await until(async () => /consentimento/.test(await page.textContent('#cvcloud')), 'exigir consentimento');
+  assert.equal(apiCalls.filter(c => c.path === '/api/jobs/match').length, 0, 'nada vai à IA sem consentimento');
+  await page.check('#cvconsent'); assert.match(await page.textContent('#cvcloud'), /modelo test\/model/);
+  await page.click('text=Analisar aderência');
+  await page.waitForSelector('#cvanalysis');
+  const m = apiCalls.find(c => c.path === '/api/jobs/match'); assert.equal(m.body.consent, true); assert.equal(m.body.job_id, 'c1'); assert.equal(m.body.resume_id, 'r1');
+  const an = await page.textContent('#cvanalysis');
+  for (const t of ['70.5%', 'não é probabilidade de contratação', 'Eliminatórios (avaliados à parte)', 'Não verificado', 'não foram encontradas no texto']) assert.ok(an.includes(t), 'faltou: ' + t);
+  // adaptação, auditoria, aprovação
+  await page.click('text=Gerar versão adaptada');
+  await page.waitForSelector('#cvversion');
+  assert.deepEqual(apiCalls.find(c => c.path === '/api/resumes/tailor').body.gaps, ['SQL avançado']);
+  assert.match(await page.textContent('#cvdiff'), /\+ - Aumentou a conversão em 300%/);
+  const audit = await page.textContent('#cvaudit'); assert.ok(audit.includes('300') && audit.includes('salesforce'), 'fatos inventados sinalizados'); assert.match(audit, /não é uma nota de nenhum sistema ATS/);
+  assert.ok(await page.locator('#cvapprove').isDisabled(), 'não aprova com itens sinalizados sem confirmação');
+  assert.ok(await page.locator('#cvpdf').isDisabled() && await page.locator('#cvdocx').isDisabled(), 'exportação bloqueada antes da aprovação');
+  await page.check('#cvconfirm'); await page.click('#cvapprove');
+  await until(() => calls.some(c => c.m === 'PATCH' && c.path === '/rest/v1/resume_versions' && c.body.status === 'aprovado'), 'aprovação gravada');
+  await until(() => page.locator('#cvpdf').isEnabled(), 'exportação liberada após aprovar');
+  // exportação real: PDF com texto selecionável e DOCX legível
+  const [pdfDl] = await Promise.all([page.waitForEvent('download'), page.click('#cvpdf')]);
+  const pdfBytes = await rf(await pdfDl.path()); assert.equal(pdfBytes.subarray(0, 5).toString(), '%PDF-');
+  const { extractText, getDocumentProxy } = await import('unpdf');
+  const txt = (await extractText(await getDocumentProxy(new Uint8Array(pdfBytes)), { mergePages: true })).text;
+  assert.ok(txt.includes('Maria Exemplo') && txt.includes('HubSpot'), 'PDF com texto selecionável'); assert.match(pdfDl.suggestedFilename(), /^curriculo-.*\.pdf$/);
+  const [docxDl] = await Promise.all([page.waitForEvent('download'), page.click('#cvdocx')]);
+  const docxBytes = await rf(await docxDl.path()); assert.equal(docxBytes.subarray(0, 2).toString(), 'PK');
+  const mammoth = createRequire(import.meta.url)('mammoth'); assert.ok((await mammoth.extractRawText({ buffer: docxBytes })).value.includes('Maria Exemplo'));
+  if (process.env.E2E_SHOT) { await page.setViewportSize({ width: 390, height: 844 }); await page.screenshot({ path: process.env.E2E_SHOT + '/cv-mobile.png', fullPage: true }); }
+  // editar depois de aprovar invalida a aprovação
+  await page.fill('#cvadapted', RESUME); assert.ok(await page.locator('#cvpdf').isDisabled(), 'editar após aprovar bloqueia exportar');
+  assert.deepEqual(errors, []); await ctx.close();
+});
+
+await run('currículos: sem IA configurada, a tela avisa e o modo local não mostra o painel', async () => {
+  const a = await newPage(browser, { logged: true, api: async p => (p === '/api/health' ? { status: 200, json: { ok: true, ai: { configured: false, model: null } } } : { status: 404, json: {} }) });
+  await until(async () => /Sincronizado/.test(await a.page.textContent('#cloudbar')), 'carregar'); await a.page.click('[data-tab=cv]');
+  await until(async () => /IA ainda não está configurada/.test(await a.page.textContent('#cvcloud')), 'aviso de IA'); await a.ctx.close();
+  const b = await newPage(browser); await b.page.click('[data-tab=cv]');
+  assert.equal(await b.page.locator('#cvcloud').count(), 0); assert.ok(await b.page.locator('#savecv').isVisible()); await b.ctx.close();
+});
+
+await run('sair: o painel de currículos some e o editor local volta', async () => {
+  const { ctx, page } = await newPage(browser, { logged: true, api: resumeApi });
+  await until(async () => /Sincronizado/.test(await page.textContent('#cloudbar')), 'carregar'); await page.click('[data-tab=cv]'); await page.waitForSelector('#cvcloud');
+  await page.click('#cloudbar >> text=Sair');
+  await until(async () => (await page.locator('#cvcloud').count()) === 0, 'painel sumir');
+  assert.equal(await page.locator('#cvlegacy').count(), 0); assert.ok(await page.locator('#cv > #savecv').isVisible()); assert.equal(await page.locator('#cv summary').count(), 0);
   await ctx.close();
 });
 
