@@ -7,7 +7,9 @@
   "scripts": {
     "build": "node scripts/build.mjs",
     "test": "node --test test/*.test.mjs",
-    "e2e": "node test/e2e.mjs"
+    "e2e": "node test/e2e.mjs",
+    "engine:sync": "node scripts/sync-engine.mjs",
+    "engine:check": "node scripts/sync-engine.mjs --check"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.45.0",

@@ -44,7 +44,7 @@ const MODE_TO_DB = {
 };
 function modeFromDb(work_mode, location) {
   if (work_mode === 'remoto') return 'Remoto';
-  if (location === 'Rio de Janeiro') return 'Rio de Janeiro';
+  if (location === 'Rio de Janeiro' || (location && work_mode !== 'desconhecido' && normalize(location).includes('rio de janeiro'))) return 'Rio de Janeiro';
   if (work_mode === 'hibrido') return 'Híbrido fora do RJ';
   return 'Não confirmada';
 }
