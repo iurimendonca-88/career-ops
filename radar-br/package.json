@@ -10,10 +10,16 @@
     "e2e": "node test/e2e.mjs"
   },
   "dependencies": {
-    "@supabase/supabase-js": "^2.45.0"
+    "@supabase/supabase-js": "^2.45.0",
+    "docx": "^9.16.2",
+    "mammoth": "^1.13.1",
+    "pdf-lib": "^1.17.1",
+    "unpdf": "^3.1.0"
   },
   "devDependencies": {
     "esbuild": "^0.25.0"
   },
-  "engines": { "node": ">=22" }
+  "engines": {
+    "node": ">=22"
+  }
 }
